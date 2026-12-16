@@ -1,0 +1,7 @@
+max_locations_per_request: 100
+access_control_allow_origin: null
+datasets:
+- name: mapzen90m
+  path: data/mapzen90m/
+  filename_epsg: 4326
+  filename_tile_size: 1

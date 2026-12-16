@@ -24,7 +24,7 @@ docker compose up -d
 Perfiles opcionales, que no se levantan en el día a día:
 
 ```bash
-docker compose --profile ingestion up -d peak-ingestion   # ingesta de Wikidata
+docker compose --profile ingestion up -d peak-ingestion   # ingesta de Wikidata (y opentopodata)
 docker compose --profile quality up -d sonarqube          # SonarQube en :9000
 ```
 
