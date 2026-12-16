@@ -1,6 +1,11 @@
 # Environment file database
 *.env
 
+# Modelo de terreno descargado por scripts/fetch-terrain-tiles.py
+terrain/mapzen90m/
+terrain/work/
+terrain/tiles.txt
+
 # Created by https://www.toptal.com/developers/gitignore/api/aspnetcore,intellij,rider
 # Edit at https://www.toptal.com/developers/gitignore?templates=aspnetcore,intellij,rider
 

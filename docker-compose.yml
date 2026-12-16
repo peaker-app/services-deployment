@@ -176,6 +176,20 @@ services:
     depends_on:
       peak-migrator:
         condition: service_completed_successfully
+      opentopodata:
+        condition: service_started
+        required: false
+
+  opentopodata:
+    container_name: opentopodata
+    profiles: ["ingestion"]
+    build:
+      context: https://github.com/ajnisbet/opentopodata.git#v1.10.0
+      dockerfile: docker/Dockerfile
+    restart: "no"
+    volumes:
+      - ./terrain/config.yaml:/app/config.yaml:ro
+      - ./terrain/mapzen90m:/app/data/mapzen90m:ro
 
   db-peak-service:
     container_name: db-peak-service
