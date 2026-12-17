@@ -159,13 +159,21 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml build web
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-El `ingress` pasa a montar `config/nginx/prod/`, con los dos `server` de 443. Las plantillas las
-rellena el propio entrypoint de la imagen de nginx pasando `envsubst` sobre
+El `ingress` pasa a montar `config/nginx/prod/`, con los dos `server` de 443. La plantilla se rellena
+con el script `20-envsubst-on-templates.sh` de la imagen de nginx, que pasa `envsubst` sobre
 `/etc/nginx/templates/*.template`; `NGINX_ENVSUBST_FILTER=^PEAKER_` limita la sustitución a nuestras
 dos variables, para que `$host`, `$remote_addr` y `$connection_upgrade` lleguen intactos a nginx.
 
-El `command` del `ingress` recarga nginx cada 6 h. No es decorativo: nginx **no relee el certificado
-renovado por su cuenta**, así que sin esa recarga seguirías sirviendo el viejo hasta que caduque.
+El `command` del `ingress` hace tres cosas, y ninguna es decorativa:
+
+- **Llama al script de plantillas explícitamente.** El `docker-entrypoint.sh` de la imagen solo
+  ejecuta `/docker-entrypoint.d/` cuando el comando empieza por `nginx`; con un `command` de
+  `/bin/sh` se lo salta, y nginx arranca con su página de bienvenida (`200`, 615 bytes) en lugar de
+  la configuración de Peaker. En el overlay de arranque no pasa porque usa el comando por defecto.
+- **Borra el `default.conf` de la imagen**, que si no se queda como servidor por defecto del 80 para
+  cualquier petición que no traiga nuestro `Host`.
+- **Recarga nginx cada 6 h.** nginx **no relee el certificado renovado por su cuenta**, así que sin
+  esa recarga seguirías sirviendo el viejo hasta que caduque.
 
 ### Paso 4 — verificación
 
