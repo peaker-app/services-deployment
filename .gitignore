@@ -6,6 +6,9 @@ terrain/mapzen90m/
 terrain/work/
 terrain/tiles.txt
 
+# Logs de scripts/nightly-ingestion.sh
+logs/
+
 # Created by https://www.toptal.com/developers/gitignore/api/aspnetcore,intellij,rider
 # Edit at https://www.toptal.com/developers/gitignore?templates=aspnetcore,intellij,rider
 
