@@ -135,7 +135,7 @@ TLS no es solo el certificado. Hay URLs incrustadas en varios sitios y ninguna s
 |---|---|---|
 | `config/auth-service.env` | `EmailConfirmation__ConfirmationLinkTemplate` | `https://<dominio>/confirm-email?token={token}` |
 | " | `EmailConfirmation__PasswordResetLinkTemplate` | `https://<dominio>/reset-password?token={token}` |
-| " | `EmailConfirmation__Smtp__*` | el relay de OVH: `ssl0.ovh.net`, `587`, `StartTls`, con credenciales |
+| " | `EmailConfirmation__Smtp__*` | el relay de OVH: `ssl0.ovh.net`, `465`, `SslOnConnect`, con credenciales; `EmailConfirmation__FromAddress` igual al usuario |
 | `.env` (raíz) | `NEXT_PUBLIC_SITE_URL` | `https://<dominio>` — **build arg** |
 | `peaker-mobile/app/.env` | `VITE_GATEWAY_URL` | `https://api.<dominio>` |
 | " | `VITE_SITE_URL` | `https://<dominio>` |
