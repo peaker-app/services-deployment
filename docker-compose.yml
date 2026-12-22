@@ -255,6 +255,53 @@ services:
       retries: 10
       start_period: 20s
 
+  # ---------------- social ----------------
+  social-migrator:
+    container_name: social-migrator
+    build:
+      context: ..
+      dockerfile: social-service/SocialService/SocialService.API/Dockerfile
+      target: migrator
+    restart: "no"
+    env_file:
+      - ./config/social-service.env
+    depends_on:
+      db-social-service:
+        condition: service_healthy
+
+  social-service:
+    container_name: social-service
+    build:
+      context: ..
+      dockerfile: social-service/SocialService/SocialService.API/Dockerfile
+    restart: always
+    env_file:
+      - ./config/social-service.env
+    ports:
+      - '127.0.0.1:8085:8080'
+    depends_on:
+      social-migrator:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+
+  db-social-service:
+    container_name: db-social-service
+    image: postgres:16-alpine
+    restart: always
+    env_file:
+      - ./config/social-service.env
+    ports:
+      - '127.0.0.1:5435:5432'
+    volumes:
+      - db-social-service:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
   # ---------------- gateway ----------------
   gateway:
     container_name: gateway
@@ -274,6 +321,8 @@ services:
       peak-service:
         condition: service_started
       ascent-service:
+        condition: service_started
+      social-service:
         condition: service_started
 
   # ---------------- portal web (Next.js) ----------------
@@ -335,6 +384,7 @@ volumes:
   db-account-service:
   db-peak-service:
   db-ascent-service:
+  db-social-service:
   rabbitmq:
   sonarqube-data:
   sonarqube-extensions:

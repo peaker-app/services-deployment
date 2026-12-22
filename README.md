@@ -32,9 +32,9 @@ docker compose --profile quality up -d sonarqube          # SonarQube en :9000
 |---|---|
 | ingress (nginx) → portal web | 3000 |
 | gateway | 8080 |
-| auth · account · peak · ascent | 8081 · 8082 · 8083 · 8084 |
+| auth · account · peak · ascent · social | 8081 · 8082 · 8083 · 8084 · 8085 |
 | `db-auth-service` · `db-account-service` (MySQL) | 3307 · 3308 |
-| `db-peak-service` · `db-ascent-service` (PostgreSQL) | 5433 · 5434 |
+| `db-peak-service` · `db-ascent-service` · `db-social-service` (PostgreSQL) | 5433 · 5434 · 5435 |
 | RabbitMQ (AMQP · management) | 5672 · 15672 |
 | Mailpit (SMTP · bandeja de entrada) | 1025 · 8025 |
 
@@ -225,8 +225,8 @@ pasarían al `sh -c` del bucle y no harían nada, dando un falso verde.
 Es la duda que reaparece cada vez que alguien revisa esta configuración. `Jwt__Authority` es
 `http://auth-service:8080`, un nombre de la red interna de Compose. `Common.API/Security/JwtExtensions.cs`
 construye el `ConfigurationManager` con `new HttpDocumentRetriever { RequireHttps = ... }`, que rechaza
-una URL `http:` **antes de pedirla**. Subirlo a `true` dejaría al gateway, a `account-service` y a
-`ascent-service` sin poder descargar el JWKS: todas las peticiones autenticadas responderían 401 y el
+una URL `http:` **antes de pedirla**. Subirlo a `true` dejaría al gateway, a `account-service`, a
+`ascent-service` y a `social-service` sin poder descargar el JWKS: todas las peticiones autenticadas responderían 401 y el
 check `jwks` de `/health/ready` quedaría en rojo.
 
 Ese salto no sale de la red bridge de Compose ni cruza el host. El TLS que importa se termina en el
@@ -269,7 +269,7 @@ firmados con cualquiera de ellas.
 
 Comprobaciones: `curl -s http://127.0.0.1:8081/.well-known/jwks.json` debe devolver dos claves con
 `kid` distinto durante el paso 3 y una sola tras el paso 5. Y `/health/ready` de `gateway`,
-`account-service` y `ascent-service` incluye un check `jwks`: si el JWKS no se resuelve, el servicio
+`account-service`, `ascent-service` y `social-service` incluye un check `jwks`: si el JWKS no se resuelve, el servicio
 **no llega a estar listo** en lugar de devolver 401 en silencio.
 
 Si `auth-service` no responde al caducar la caché, los validadores siguen aceptando tokens con la
@@ -280,10 +280,16 @@ no tumba toda la autorización.
 ## Cambiar la audiencia de los JWT
 
 Cada servicio que valida tokens declara **su** audiencia en `Jwt__Audiences__0`
-—`peaker-gateway`, `peaker-account`, `peaker-ascent`— y `auth-service` emite el `aud` como array
-con todas ellas en `AuthToken__Audiences__n`, más `AuthToken__SelfAudience` para la suya. Así, cuando
-llegue un quinto servicio, los tokens ya emitidos **no valen** contra él hasta que se le añada su
-audiencia explícitamente. `peak-service` no aparece: es catálogo público y no monta autenticación.
+—`peaker-gateway`, `peaker-account`, `peaker-ascent`, `peaker-social`— y `auth-service` emite el `aud`
+como array con todas ellas en `AuthToken__Audiences__n`, más `AuthToken__SelfAudience` para la suya.
+Así, un servicio nuevo no acepta los tokens ya emitidos hasta que se le añade su audiencia
+explícitamente. `peak-service` no aparece: es catálogo público y no monta autenticación.
+
+**Alta de un servicio nuevo** (lo que se hizo con `social-service`). No hay audiencia vieja que
+retirar, así que basta con el orden: primero `auth-service` emitiendo la audiencia nueva, y solo
+después, pasados al menos 15 minutos para que caduquen los access tokens anteriores, se expone la
+ruta del servicio en el gateway. Si se abre antes, los tokens vivos sin la audiencia devuelven `401`
+hasta su siguiente rotación.
 
 Cambiar una audiencia rompe en los dos sentidos a la vez, así que **no se cambia de golpe**. El
 patrón es el mismo que el de la rotación de clave, con una ventana de solapamiento:
@@ -293,7 +299,7 @@ patrón es el mismo que el de la rotación de clave, con una ventana de solapami
    ```
    AuthToken__Audiences__0=peaker-gateway
    ...
-   AuthToken__Audiences__4=<audiencia nueva>
+   AuthToken__Audiences__5=<audiencia nueva>
    ```
 
 2. Añadir la audiencia nueva al validador que corresponda, junto a la que ya acepta, y reiniciarlo:
@@ -352,7 +358,7 @@ red. `scripts/Use-DevDatabase.ps1` hace el puente: lee el usuario y la contrase�
 exporta `ConnectionStrings__<Servicio>Database` apuntando a `localhost` y al puerto publicado.
 
 ```powershell
-. .\scripts\Use-DevDatabase.ps1 auth          # auth | account | peak | ascent
+. .\scripts\Use-DevDatabase.ps1 auth          # auth | account | peak | ascent | social
 ```
 
 ```bash

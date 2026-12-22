@@ -26,6 +26,11 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
     ports: !reset []
 
+  social-service:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+    ports: !reset []
+
   gateway:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
@@ -41,6 +46,9 @@ services:
     ports: !reset []
 
   db-ascent-service:
+    ports: !reset []
+
+  db-social-service:
     ports: !reset []
 
   rabbitmq:
