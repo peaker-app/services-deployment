@@ -319,6 +319,25 @@ al arrancar, y `AuthToken__SelfAudience` fuera de `AuthToken__Audiences` detiene
 si no rechazaría los tokens que él mismo emite. Antes el síntoma era un `401` genérico,
 indistinguible de un token inválido.
 
+## Replay de perfiles hacia social-service
+
+`social-service` guarda su propia copia de la visibilidad de cada perfil, alimentada por
+`ProfileUpdated` (`DESIGN.md` §5.6 y §7bis.1). Los perfiles creados antes de desplegarlo nunca
+emitieron ese evento al crearse, así que social-service no los conoce: seguirlos devolvería `404`.
+Peor, un perfil que pasó a privado antes del despliegue no puede verse como público por error,
+porque sin fila se trata como inexistente.
+
+Se lanza **una vez**, con un token de administrador, después de desplegar account-service y
+social-service y antes de abrir las rutas de seguir en el gateway:
+
+```bash
+curl -X POST -H "Authorization: Bearer <token de admin>" https://api.<dominio>/api/admin/profiles/replay
+```
+
+Responde `202` con `profilesRepublished`. Es idempotente para todos los consumidores: social-service
+ignora un evento más antiguo que el que ya aplicó, y ascent-service solo desaloja su caché. Repetirlo
+no hace daño, pero vuelca un evento por perfil en el outbox de account-service.
+
 ## Outbox: mensajes aparcados y cómo desaparcarlos
 
 Todo lo crítico viaja en el outbox —correos, eventos de integración y la confirmación de los activos
