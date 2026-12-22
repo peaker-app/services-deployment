@@ -37,10 +37,12 @@ services:
     ports: !reset []
 
   db-auth-service:
-    ports: !reset []
+    ports: !override
+      - '127.0.0.1:3307:3306'
 
   db-account-service:
-    ports: !reset []
+    ports: !override
+      - '127.0.0.1:3308:3306'
 
   db-peak-service:
     ports: !reset []
