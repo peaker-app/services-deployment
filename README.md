@@ -42,7 +42,8 @@ docker compose --profile quality up -d sonarqube          # SonarQube en :9000
 las interfaces es el del `ingress`. La regla innegociable 6 —«todo pasa por el gateway»— no la
 garantiza la aplicación: quien alcance la red interna se salta el rate limiting, las cabeceras de
 seguridad y el correlation ID, y `peak-service` no tiene ni autenticación ni límite propio
-(`ARCHITECTURE.md` §11, hallazgo S-10). Fuera de desarrollo local no se publica ninguno.
+(`ARCHITECTURE.md` §11, hallazgo S-10). Fuera de desarrollo local solo se publican los dos MySQL,
+en `127.0.0.1`, para administrarlos por túnel SSH.
 
 El portal se sirve **detrás de un ingress nginx**, no directamente: `web` deja de publicar el 3000 y
 lo publica `ingress`, que fija `X-Forwarded-For` con la IP real del visitante. Sin esa cabecera el
@@ -66,8 +67,15 @@ docker compose up -d                                                    # desarr
 `docker-compose.prod.yml` hace cuatro cosas: pone los cinco servicios en
 `ASPNETCORE_ENVIRONMENT=Production` mediante `environment:`, que tiene precedencia sobre `env_file:`
 —así los `config/*.env` siguen siendo los de desarrollo y no hay dos juegos que mantener—; despublica
-todos los puertos del host salvo el 80 y el 443 del `ingress`; aparca `mailpit` bajo el perfil
-`dev-mail`; y añade `certbot` con su volumen de certificados.
+todos los puertos del host salvo el 80 y el 443 del `ingress` y el 3307 y 3308 de los MySQL, estos
+dos solo en `127.0.0.1`; aparca `mailpit` bajo el perfil `dev-mail`; y añade `certbot` con su
+volumen de certificados.
+
+Los MySQL siguen publicados en el loopback del VPS para administrarlos desde DBeaver o cualquier
+cliente por túnel SSH: el túnel apunta a `localhost:3307` (auth) o `localhost:3308` (account) del
+VPS. Sin publicar, el túnel abre el canal contra un puerto vacío y el driver falla con
+`Communications link failure … read 0 bytes`. Escuchar en `127.0.0.1` no los expone a internet: las
+reglas que Docker escribe en iptables solo abren lo publicado en `0.0.0.0`.
 
 Poner `Production` **apaga Swagger** en los cuatro servicios y en el gateway, **exige**
 `AuthToken__PrivateKeyPem` en `auth-service` —sin ella cada reinicio firmaría con una clave distinta
