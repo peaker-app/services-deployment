@@ -19,8 +19,9 @@ peaker_use_dev_database() {
         account) key='AccountDatabase'; engine='mysql';    port=3308 ;;
         peak)    key='PeakDatabase';    engine='postgres'; port=5433 ;;
         ascent)  key='AscentDatabase';  engine='postgres'; port=5434 ;;
+        social)  key='SocialDatabase';  engine='postgres'; port=5435 ;;
         *)
-            echo "Servicio desconocido: '$service'. Usa auth, account, peak o ascent." >&2
+            echo "Servicio desconocido: '$service'. Usa auth, account, peak, ascent o social." >&2
             return 1
             ;;
     esac

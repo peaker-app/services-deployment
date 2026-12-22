@@ -18,7 +18,7 @@ Necesario para 'dotnet ef database update'. Para 'dotnet ef migrations add' y
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('auth', 'account', 'peak', 'ascent')]
+    [ValidateSet('auth', 'account', 'peak', 'ascent', 'social')]
     [string] $Service
 )
 
@@ -62,6 +62,7 @@ $catalog = @{
     'account' = @{ Key = 'AccountDatabase'; Engine = 'MySQL';      Port = 3308 }
     'peak'    = @{ Key = 'PeakDatabase';    Engine = 'PostgreSQL'; Port = 5433 }
     'ascent'  = @{ Key = 'AscentDatabase';  Engine = 'PostgreSQL'; Port = 5434 }
+    'social'  = @{ Key = 'SocialDatabase';  Engine = 'PostgreSQL'; Port = 5435 }
 }
 
 $target = $catalog[$Service]
