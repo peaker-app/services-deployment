@@ -347,6 +347,104 @@ Responde `202` con `profilesRepublished`. Es idempotente para todos los consumid
 ignora un evento más antiguo que el que ya aplicó, y ascent-service solo desaloja su caché. Repetirlo
 no hace daño, pero vuelca un evento por perfil en el outbox de account-service.
 
+## Moderación de contenidos
+
+El Reglamento de Servicios Digitales (DSA) obliga a tramitar los avisos de contenido ilícito, a
+explicar cada retirada a quien publicó el contenido y a avisar a las autoridades ante un delito grave.
+El código cubre lo primero y lo segundo; esta sección es **el procedimiento operativo**, que no
+ejecuta ninguna máquina. Las condiciones de uso (sección 5) lo prometen al público, así que lo que diga
+aquí es un compromiso, no una recomendación.
+
+Todo se opera por la API con un token del rol `Admin` (`/api/admin/social/**`). No hay pantalla de
+administración hasta P9.
+
+### Qué llega y por dónde
+
+- **Denuncias** de usuarios con sesión, desde el portal (`POST /api/social/reports`).
+- **Avisos** de cualquiera, con o sin cuenta, desde `/legal/report` (`POST /api/social/notices`). El
+  notificante recibe un acuse por correo en el momento, con la referencia, que es el id del aviso.
+
+Los dos acaban en la misma cola. El plazo de **72 horas** empieza a contar al recibirlos.
+
+### Revisar la cola
+
+```bash
+curl -H "Authorization: Bearer <token de admin>" \
+  "https://api.<dominio>/api/admin/social/reports?status=Open&page=1&size=20"
+```
+
+`status` admite `Open`, `InReview` y `Resolved`. La lista va de la más antigua a la más reciente: la
+primera es la que antes vence. Revísala **al menos una vez al día**; con dos días sin mirar ya no se
+llega a las 72 horas.
+
+1. **Asignarse** la denuncia antes de estudiarla, para que no la tramiten dos personas:
+   `POST /api/admin/social/reports/{reportId}/assign` (pasa a `InReview`).
+2. **Valorar** el contenido. Un aviso trae la URL y la explicación del notificante, pero no el objetivo:
+   hay que abrir la URL y sacar de ella el id de la ascensión, de la foto (con su ascensión) o del
+   perfil.
+3. **Decidir**, una de dos:
+   - **Ocultar**, si el contenido es ilícito o incumple las condiciones. Se retira **de inmediato**:
+
+     ```bash
+     curl -X POST -H "Authorization: Bearer <token de admin>" -H "Content-Type: application/json" \
+       https://api.<dominio>/api/admin/social/moderation/hide \
+       -d '{"targetType":"Ascent","targetId":"<id>","ascentId":null,"reason":"PersonalData",
+            "statement":"<explicación concreta para el afectado>","reportId":"<id de la denuncia>"}'
+     ```
+
+     `targetType` es `Ascent`, `Photo` (con `ascentId`) o `Profile`; `reason`, uno de los nueve motivos
+     del catálogo (`DESIGN.md` §7bis.6). **`statement` es lo que lee el afectado** en su bandeja como
+     declaración de motivos (art. 17): concreta, sin copiar la denuncia y **sin nombrar nunca al
+     denunciante**. Con `reportId`, la denuncia queda resuelta y, si era un aviso, el notificante recibe
+     la decisión por correo.
+   - **Descartar**, si no hay nada que retirar: `POST /api/admin/social/reports/{reportId}/dismiss`. Si
+     era un aviso, el notificante recibe por correo que no se han tomado medidas.
+4. **Restaurar** si se revisa una decisión —por ejemplo, tras la respuesta del afectado al correo de
+   contacto—: el mismo cuerpo contra `…/moderation/restore`, con un `statement` que explique el porqué.
+   El afectado recibe otra declaración en su bandeja.
+
+Ocultar sin denuncia previa (revisión propia) es igual, sin `reportId`. La traza de cada decisión
+queda en `moderation_actions`, que no admite cambios ni borrados, y se consulta con
+`GET /api/admin/social/moderation/actions`.
+
+### Casos graves o reiterados
+
+Si el mismo usuario reincide o el contenido es grave, además de ocultar se puede **bloquear la cuenta**
+en auth-service: `POST /api/admin/users/{userId}/lock` (y `…/unlock` para revertirlo). Al afectado se
+le explica en una declaración de motivos, ocultando su perfil con un `statement` que lo diga.
+
+### Artículo 18: sospecha de delito que amenaza la vida o la seguridad
+
+Si un contenido, una denuncia o un aviso hace sospechar de un delito que amenaza la vida o la seguridad
+de alguien —amenazas creíbles de muerte o de agresión, indicios de abuso de menores, una persona en
+peligro inminente—, el procedimiento **no espera a las 72 horas**:
+
+1. **Avisa de inmediato a las autoridades.** En España, **112** si hay peligro inminente; en otro
+   caso, la Policía Nacional o la Guardia Civil (denuncia en comisaría o en su sede electrónica). Si la
+   amenaza afecta a otro Estado miembro, a sus autoridades policiales, o a Europol si no se sabe cuál
+   es. Comunica toda la información disponible: qué se ha visto, dónde, cuándo y el identificador del
+   usuario.
+2. **Conserva las pruebas antes de tocar nada**: la URL, capturas con fecha y hora, el id del
+   contenido y del usuario, y la denuncia o el aviso de origen. Ocultar no borra el contenido, pero
+   apúntalo igualmente fuera del sistema.
+3. **Oculta el contenido** con `reason` `Violence` o `IllegalContent` y un `statement` neutro. No
+   menciones al afectado que se ha avisado a las autoridades: podría frustrar la investigación.
+4. **Deja constancia** fuera del repositorio de cuándo se avisó, a quién, por qué vía y con qué
+   referencia, para poder acreditarlo.
+
+Los datos personales que se entregan en ese aviso tienen base jurídica en la obligación legal del
+propio art. 18 (art. 6.1.c del RGPD).
+
+### Correo y plazos de conservación
+
+Los acuses y las decisiones salen de social-service con la configuración `Moderation__Mail__*`
+(`deploy/DEPLOYMENT.md` §5.2). Si un correo no sale, el mensaje se aparca en el outbox de
+social-service (sección siguiente): el notificante no se entera, así que hay que vigilar `Degraded`.
+
+El nombre y el correo del notificante se anonimizan solos seis meses después de resolver el aviso
+(`DataRetention__NotifierData`). La traza y las declaraciones de motivos se conservan dos años; su
+purga todavía no existe porque ninguna acción tiene esa edad.
+
 ## Outbox: mensajes aparcados y cómo desaparcarlos
 
 Todo lo crítico viaja en el outbox —correos, eventos de integración y la confirmación de los activos
