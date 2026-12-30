@@ -32,9 +32,9 @@ docker compose --profile quality up -d sonarqube          # SonarQube en :9000
 |---|---|
 | ingress (nginx) → portal web | 3000 |
 | gateway | 8080 |
-| auth · account · peak · ascent | 8081 · 8082 · 8083 · 8084 |
+| auth · account · peak · ascent · social | 8081 · 8082 · 8083 · 8084 · 8085 |
 | `db-auth-service` · `db-account-service` (MySQL) | 3307 · 3308 |
-| `db-peak-service` · `db-ascent-service` (PostgreSQL) | 5433 · 5434 |
+| `db-peak-service` · `db-ascent-service` · `db-social-service` (PostgreSQL) | 5433 · 5434 · 5435 |
 | RabbitMQ (AMQP · management) | 5672 · 15672 |
 | Mailpit (SMTP · bandeja de entrada) | 1025 · 8025 |
 
@@ -42,7 +42,8 @@ docker compose --profile quality up -d sonarqube          # SonarQube en :9000
 las interfaces es el del `ingress`. La regla innegociable 6 —«todo pasa por el gateway»— no la
 garantiza la aplicación: quien alcance la red interna se salta el rate limiting, las cabeceras de
 seguridad y el correlation ID, y `peak-service` no tiene ni autenticación ni límite propio
-(`ARCHITECTURE.md` §11, hallazgo S-10). Fuera de desarrollo local no se publica ninguno.
+(`ARCHITECTURE.md` §11, hallazgo S-10). Fuera de desarrollo local solo se publican las cinco bases
+de datos, en `127.0.0.1`, para administrarlas por túnel SSH.
 
 El portal se sirve **detrás de un ingress nginx**, no directamente: `web` deja de publicar el 3000 y
 lo publica `ingress`, que fija `X-Forwarded-For` con la IP real del visitante. Sin esa cabecera el
@@ -66,8 +67,16 @@ docker compose up -d                                                    # desarr
 `docker-compose.prod.yml` hace cuatro cosas: pone los cinco servicios en
 `ASPNETCORE_ENVIRONMENT=Production` mediante `environment:`, que tiene precedencia sobre `env_file:`
 —así los `config/*.env` siguen siendo los de desarrollo y no hay dos juegos que mantener—; despublica
-todos los puertos del host salvo el 80 y el 443 del `ingress`; aparca `mailpit` bajo el perfil
-`dev-mail`; y añade `certbot` con su volumen de certificados.
+todos los puertos del host salvo el 80 y el 443 del `ingress` y los de las cinco bases de datos,
+estos solo en `127.0.0.1`; aparca `mailpit` bajo el perfil `dev-mail`; y añade `certbot` con su
+volumen de certificados.
+
+Las bases de datos siguen publicadas en el loopback del VPS para administrarlas desde DBeaver o
+cualquier cliente por túnel SSH: el túnel apunta a `localhost` del VPS, en el 3307 (auth) o el 3308
+(account) para MySQL y en el 5433 (peak), el 5434 (ascent) o el 5435 (social) para PostgreSQL. Sin
+publicar, el túnel abre el canal contra un puerto vacío y el driver falla al leer la primera
+respuesta (`Communications link failure … read 0 bytes` en MySQL). Escuchar en `127.0.0.1` no las
+expone a internet: las reglas que Docker escribe en iptables solo abren lo publicado en `0.0.0.0`.
 
 Poner `Production` **apaga Swagger** en los cuatro servicios y en el gateway, **exige**
 `AuthToken__PrivateKeyPem` en `auth-service` —sin ella cada reinicio firmaría con una clave distinta
@@ -135,7 +144,7 @@ TLS no es solo el certificado. Hay URLs incrustadas en varios sitios y ninguna s
 |---|---|---|
 | `config/auth-service.env` | `EmailConfirmation__ConfirmationLinkTemplate` | `https://<dominio>/confirm-email?token={token}` |
 | " | `EmailConfirmation__PasswordResetLinkTemplate` | `https://<dominio>/reset-password?token={token}` |
-| " | `EmailConfirmation__Smtp__*` | el relay de OVH: `ssl0.ovh.net`, `587`, `StartTls`, con credenciales |
+| " | `EmailConfirmation__Smtp__*` | el relay de OVH: `ssl0.ovh.net`, `465`, `SslOnConnect`, con credenciales; `EmailConfirmation__FromAddress` igual al usuario |
 | `.env` (raíz) | `NEXT_PUBLIC_SITE_URL` | `https://<dominio>` — **build arg** |
 | `peaker-mobile/app/.env` | `VITE_GATEWAY_URL` | `https://api.<dominio>` |
 | " | `VITE_SITE_URL` | `https://<dominio>` |
@@ -225,8 +234,8 @@ pasarían al `sh -c` del bucle y no harían nada, dando un falso verde.
 Es la duda que reaparece cada vez que alguien revisa esta configuración. `Jwt__Authority` es
 `http://auth-service:8080`, un nombre de la red interna de Compose. `Common.API/Security/JwtExtensions.cs`
 construye el `ConfigurationManager` con `new HttpDocumentRetriever { RequireHttps = ... }`, que rechaza
-una URL `http:` **antes de pedirla**. Subirlo a `true` dejaría al gateway, a `account-service` y a
-`ascent-service` sin poder descargar el JWKS: todas las peticiones autenticadas responderían 401 y el
+una URL `http:` **antes de pedirla**. Subirlo a `true` dejaría al gateway, a `account-service`, a
+`ascent-service` y a `social-service` sin poder descargar el JWKS: todas las peticiones autenticadas responderían 401 y el
 check `jwks` de `/health/ready` quedaría en rojo.
 
 Ese salto no sale de la red bridge de Compose ni cruza el host. El TLS que importa se termina en el
@@ -269,7 +278,7 @@ firmados con cualquiera de ellas.
 
 Comprobaciones: `curl -s http://127.0.0.1:8081/.well-known/jwks.json` debe devolver dos claves con
 `kid` distinto durante el paso 3 y una sola tras el paso 5. Y `/health/ready` de `gateway`,
-`account-service` y `ascent-service` incluye un check `jwks`: si el JWKS no se resuelve, el servicio
+`account-service`, `ascent-service` y `social-service` incluye un check `jwks`: si el JWKS no se resuelve, el servicio
 **no llega a estar listo** en lugar de devolver 401 en silencio.
 
 Si `auth-service` no responde al caducar la caché, los validadores siguen aceptando tokens con la
@@ -280,10 +289,16 @@ no tumba toda la autorización.
 ## Cambiar la audiencia de los JWT
 
 Cada servicio que valida tokens declara **su** audiencia en `Jwt__Audiences__0`
-—`peaker-gateway`, `peaker-account`, `peaker-ascent`— y `auth-service` emite el `aud` como array
-con todas ellas en `AuthToken__Audiences__n`, más `AuthToken__SelfAudience` para la suya. Así, cuando
-llegue un quinto servicio, los tokens ya emitidos **no valen** contra él hasta que se le añada su
-audiencia explícitamente. `peak-service` no aparece: es catálogo público y no monta autenticación.
+—`peaker-gateway`, `peaker-account`, `peaker-ascent`, `peaker-social`— y `auth-service` emite el `aud`
+como array con todas ellas en `AuthToken__Audiences__n`, más `AuthToken__SelfAudience` para la suya.
+Así, un servicio nuevo no acepta los tokens ya emitidos hasta que se le añade su audiencia
+explícitamente. `peak-service` no aparece: es catálogo público y no monta autenticación.
+
+**Alta de un servicio nuevo** (lo que se hizo con `social-service`). No hay audiencia vieja que
+retirar, así que basta con el orden: primero `auth-service` emitiendo la audiencia nueva, y solo
+después, pasados al menos 15 minutos para que caduquen los access tokens anteriores, se expone la
+ruta del servicio en el gateway. Si se abre antes, los tokens vivos sin la audiencia devuelven `401`
+hasta su siguiente rotación.
 
 Cambiar una audiencia rompe en los dos sentidos a la vez, así que **no se cambia de golpe**. El
 patrón es el mismo que el de la rotación de clave, con una ventana de solapamiento:
@@ -293,7 +308,7 @@ patrón es el mismo que el de la rotación de clave, con una ventana de solapami
    ```
    AuthToken__Audiences__0=peaker-gateway
    ...
-   AuthToken__Audiences__4=<audiencia nueva>
+   AuthToken__Audiences__5=<audiencia nueva>
    ```
 
 2. Añadir la audiencia nueva al validador que corresponda, junto a la que ya acepta, y reiniciarlo:
@@ -312,6 +327,123 @@ Una audiencia mal escrita **ya no arranca en silencio**: `Jwt__Audiences` vacío
 al arrancar, y `AuthToken__SelfAudience` fuera de `AuthToken__Audiences` detiene `auth-service`, que
 si no rechazaría los tokens que él mismo emite. Antes el síntoma era un `401` genérico,
 indistinguible de un token inválido.
+
+## Replay de perfiles hacia social-service
+
+`social-service` guarda su propia copia de la visibilidad de cada perfil, alimentada por
+`ProfileUpdated` (`DESIGN.md` §5.6 y §7bis.1). Los perfiles creados antes de desplegarlo nunca
+emitieron ese evento al crearse, así que social-service no los conoce: seguirlos devolvería `404`.
+Peor, un perfil que pasó a privado antes del despliegue no puede verse como público por error,
+porque sin fila se trata como inexistente.
+
+Se lanza **una vez**, con un token de administrador, después de desplegar account-service y
+social-service y antes de abrir las rutas de seguir en el gateway:
+
+```bash
+curl -X POST -H "Authorization: Bearer <token de admin>" https://api.<dominio>/api/admin/profiles/replay
+```
+
+Responde `202` con `profilesRepublished`. Es idempotente para todos los consumidores: social-service
+ignora un evento más antiguo que el que ya aplicó, y ascent-service solo desaloja su caché. Repetirlo
+no hace daño, pero vuelca un evento por perfil en el outbox de account-service.
+
+## Moderación de contenidos
+
+El Reglamento de Servicios Digitales (DSA) obliga a tramitar los avisos de contenido ilícito, a
+explicar cada retirada a quien publicó el contenido y a avisar a las autoridades ante un delito grave.
+El código cubre lo primero y lo segundo; esta sección es **el procedimiento operativo**, que no
+ejecuta ninguna máquina. Las condiciones de uso (sección 5) lo prometen al público, así que lo que diga
+aquí es un compromiso, no una recomendación.
+
+Todo se opera por la API con un token del rol `Admin` (`/api/admin/social/**`). No hay pantalla de
+administración hasta P9.
+
+### Qué llega y por dónde
+
+- **Denuncias** de usuarios con sesión, desde el portal (`POST /api/social/reports`).
+- **Avisos** de cualquiera, con o sin cuenta, desde `/legal/report` (`POST /api/social/notices`). El
+  notificante recibe un acuse por correo en el momento, con la referencia, que es el id del aviso.
+
+Los dos acaban en la misma cola. El plazo de **72 horas** empieza a contar al recibirlos.
+
+### Revisar la cola
+
+```bash
+curl -H "Authorization: Bearer <token de admin>" \
+  "https://api.<dominio>/api/admin/social/reports?status=Open&page=1&size=20"
+```
+
+`status` admite `Open`, `InReview` y `Resolved`. La lista va de la más antigua a la más reciente: la
+primera es la que antes vence. Revísala **al menos una vez al día**; con dos días sin mirar ya no se
+llega a las 72 horas.
+
+1. **Asignarse** la denuncia antes de estudiarla, para que no la tramiten dos personas:
+   `POST /api/admin/social/reports/{reportId}/assign` (pasa a `InReview`).
+2. **Valorar** el contenido. Un aviso trae la URL y la explicación del notificante, pero no el objetivo:
+   hay que abrir la URL y sacar de ella el id de la ascensión, de la foto (con su ascensión) o del
+   perfil.
+3. **Decidir**, una de dos:
+   - **Ocultar**, si el contenido es ilícito o incumple las condiciones. Se retira **de inmediato**:
+
+     ```bash
+     curl -X POST -H "Authorization: Bearer <token de admin>" -H "Content-Type: application/json" \
+       https://api.<dominio>/api/admin/social/moderation/hide \
+       -d '{"targetType":"Ascent","targetId":"<id>","ascentId":null,"reason":"PersonalData",
+            "statement":"<explicación concreta para el afectado>","reportId":"<id de la denuncia>"}'
+     ```
+
+     `targetType` es `Ascent`, `Photo` (con `ascentId`) o `Profile`; `reason`, uno de los nueve motivos
+     del catálogo (`DESIGN.md` §7bis.6). **`statement` es lo que lee el afectado** en su bandeja como
+     declaración de motivos (art. 17): concreta, sin copiar la denuncia y **sin nombrar nunca al
+     denunciante**. Con `reportId`, la denuncia queda resuelta y, si era un aviso, el notificante recibe
+     la decisión por correo.
+   - **Descartar**, si no hay nada que retirar: `POST /api/admin/social/reports/{reportId}/dismiss`. Si
+     era un aviso, el notificante recibe por correo que no se han tomado medidas.
+4. **Restaurar** si se revisa una decisión —por ejemplo, tras la respuesta del afectado al correo de
+   contacto—: el mismo cuerpo contra `…/moderation/restore`, con un `statement` que explique el porqué.
+   El afectado recibe otra declaración en su bandeja.
+
+Ocultar sin denuncia previa (revisión propia) es igual, sin `reportId`. La traza de cada decisión
+queda en `moderation_actions`, que no admite cambios ni borrados, y se consulta con
+`GET /api/admin/social/moderation/actions`.
+
+### Casos graves o reiterados
+
+Si el mismo usuario reincide o el contenido es grave, además de ocultar se puede **bloquear la cuenta**
+en auth-service: `POST /api/admin/users/{userId}/lock` (y `…/unlock` para revertirlo). Al afectado se
+le explica en una declaración de motivos, ocultando su perfil con un `statement` que lo diga.
+
+### Artículo 18: sospecha de delito que amenaza la vida o la seguridad
+
+Si un contenido, una denuncia o un aviso hace sospechar de un delito que amenaza la vida o la seguridad
+de alguien —amenazas creíbles de muerte o de agresión, indicios de abuso de menores, una persona en
+peligro inminente—, el procedimiento **no espera a las 72 horas**:
+
+1. **Avisa de inmediato a las autoridades.** En España, **112** si hay peligro inminente; en otro
+   caso, la Policía Nacional o la Guardia Civil (denuncia en comisaría o en su sede electrónica). Si la
+   amenaza afecta a otro Estado miembro, a sus autoridades policiales, o a Europol si no se sabe cuál
+   es. Comunica toda la información disponible: qué se ha visto, dónde, cuándo y el identificador del
+   usuario.
+2. **Conserva las pruebas antes de tocar nada**: la URL, capturas con fecha y hora, el id del
+   contenido y del usuario, y la denuncia o el aviso de origen. Ocultar no borra el contenido, pero
+   apúntalo igualmente fuera del sistema.
+3. **Oculta el contenido** con `reason` `Violence` o `IllegalContent` y un `statement` neutro. No
+   menciones al afectado que se ha avisado a las autoridades: podría frustrar la investigación.
+4. **Deja constancia** fuera del repositorio de cuándo se avisó, a quién, por qué vía y con qué
+   referencia, para poder acreditarlo.
+
+Los datos personales que se entregan en ese aviso tienen base jurídica en la obligación legal del
+propio art. 18 (art. 6.1.c del RGPD).
+
+### Correo y plazos de conservación
+
+Los acuses y las decisiones salen de social-service con la configuración `Moderation__Mail__*`
+(`deploy/DEPLOYMENT.md` §5.2). Si un correo no sale, el mensaje se aparca en el outbox de
+social-service (sección siguiente): el notificante no se entera, así que hay que vigilar `Degraded`.
+
+El nombre y el correo del notificante se anonimizan solos seis meses después de resolver el aviso
+(`DataRetention__NotifierData`). La traza y las declaraciones de motivos se conservan dos años; su
+purga todavía no existe porque ninguna acción tiene esa edad.
 
 ## Outbox: mensajes aparcados y cómo desaparcarlos
 
@@ -352,7 +484,7 @@ red. `scripts/Use-DevDatabase.ps1` hace el puente: lee el usuario y la contrase�
 exporta `ConnectionStrings__<Servicio>Database` apuntando a `localhost` y al puerto publicado.
 
 ```powershell
-. .\scripts\Use-DevDatabase.ps1 auth          # auth | account | peak | ascent
+. .\scripts\Use-DevDatabase.ps1 auth          # auth | account | peak | ascent | social
 ```
 
 ```bash

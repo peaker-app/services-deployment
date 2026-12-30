@@ -26,22 +26,35 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
     ports: !reset []
 
+  social-service:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+    ports: !reset []
+
   gateway:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
     ports: !reset []
 
   db-auth-service:
-    ports: !reset []
+    ports: !override
+      - '127.0.0.1:3307:3306'
 
   db-account-service:
-    ports: !reset []
+    ports: !override
+      - '127.0.0.1:3308:3306'
 
   db-peak-service:
-    ports: !reset []
+    ports: !override
+      - '127.0.0.1:5433:5432'
 
   db-ascent-service:
-    ports: !reset []
+    ports: !override
+      - '127.0.0.1:5434:5432'
+
+  db-social-service:
+    ports: !override
+      - '127.0.0.1:5435:5432'
 
   rabbitmq:
     ports: !reset []
